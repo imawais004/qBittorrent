@@ -70,6 +70,9 @@ private slots:
 
         // Make the next save fail
         QVERIFY(QFile::setPermissions(newConfigPath.data(), QFile::ReadOwner));
+        if (Utils::Fs::isWritable(newConfigPath))
+            QSKIP("File permissions have no effect, probably running as root.");
+
         settingsStorage->storeValue(u"Test/Key"_s, 2);
         QVERIFY(!settingsStorage->save());
         QCOMPARE(Utils::IO::readFile(newConfigPath, -1).value_or(QByteArray()), savedData);
