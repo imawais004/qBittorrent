@@ -28,7 +28,7 @@ WebUI\\LocalHostAuth=true
 WebUI\\Username=test
 WebUI\\Password_PBKDF2="@ByteArray({pbkdf2})"
 ''' + (f'WebUI\\APIKey={api_key}\n' if api_key else ''))
-    return subprocess.Popen(['squashfs-root/AppRun', f'--profile={os.getcwd()}/{name}'], env={**os.environ, 'QT_QPA_PLATFORM': 'offscreen'}, stdout=open(name + '.log', 'w'), stderr=subprocess.STDOUT)
+    return subprocess.Popen(['squashfs-root/AppRun', f'--profile={os.getcwd()}/{name}'], stdout=open(name + '.log', 'w'), stderr=subprocess.STDOUT)
 def req(port, path, headers={}, prefs=None):
     data = urllib.parse.urlencode({'json': json.dumps(prefs)}).encode() if prefs else None
     try:
@@ -40,6 +40,7 @@ def wait(port):
     for _ in range(60):
         try: return req(port, 'app/version')
         except OSError: time.sleep(.5)
+    for n in ('keyed', 'nokey'): print(n, 'log:', open(n + '.log').read()[-3000:])
     raise SystemExit(f'port {port} never came up')
 bearer = lambda k: {'Authorization': 'Bearer ' + k}
 xkey = lambda k: {'X-API-Key': k}
@@ -48,7 +49,7 @@ try:
     wait(18080); wait(18081)
     api = req(18080, 'app/webapiVersion', bearer(key))[1]
     print('qBittorrent', req(18080, 'app/version', bearer(key))[1], '| WebAPI', api)
-    v = tuple(map(int, api.split('.')))
+    v = (tuple(map(int, api.split('.'))) + (0, 0))[:3]  # 2.17.0 is reported as 2.17
     since216, since217 = v >= (2, 16, 0), v >= (2, 17, 0)
     check('expected API generation', (since216, since217), {'5.2.4': (False, False), '5.3.2': (True, False), 'master': (True, True)}[build])
     prefs = lambda: json.loads(req(18080, 'app/preferences', bearer(key))[1])
