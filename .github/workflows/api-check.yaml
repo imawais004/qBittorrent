@@ -1,0 +1,40 @@
+name: Wiki API check
+on: push
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: ${{ matrix.build }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        build: ["5.2.4", "5.3.2", "master"]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD: ${{ matrix.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Get release and verify its signature
+        if: matrix.build != 'master'
+        run: |
+          gh release download "release-$BUILD" -R qbittorrent/qBittorrent -p "qbittorrent-${BUILD}_x86_64.AppImage*"
+          curl -fsSL https://raw.githubusercontent.com/qbittorrent/qBittorrent/master/5B7CC9A2.asc | gpg --batch --import
+          gpg --batch --status-fd 1 --verify "qbittorrent-${BUILD}_x86_64.AppImage.asc" "qbittorrent-${BUILD}_x86_64.AppImage" | grep 'VALIDSIG D8F3DA77AAC6741053599C136E4A2D025B7CC9A2'
+          mv "qbittorrent-${BUILD}_x86_64.AppImage" qbt.AppImage
+      - name: Get master build from this fork's CI
+        if: matrix.build == 'master'
+        run: |
+          gh run download 52087979680 -R "$GITHUB_REPOSITORY" -n 'qBittorrent-CI_Ubuntu-x64_GUI=OFF_libtorrent-2.0.16_Qt-6.10.3' -D dl
+          mv dl/*.AppImage qbt.AppImage
+      - name: Unpack
+        run: |
+          chmod +x qbt.AppImage
+          ./qbt.AppImage --appimage-extract > /dev/null
+          sudo apt-get install -y -qq libegl1 libopengl0 libxkbcommon0 > /dev/null
+      - name: Check API
+        run: python3 -u check.py "$BUILD"
