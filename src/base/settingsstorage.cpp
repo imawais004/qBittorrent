@@ -206,10 +206,7 @@ bool SettingsStorage::writeNativeSettings() const
     }
 
     if (status != QSettings::NoError)
-    {
-        std::ignore = Utils::Fs::removeFile(newPath);
-        return false;
-    }
+        return false;  // keep the "_new" file, it may be the only copy left
 
     QString finalPathStr = newPath.data();
     const qsizetype index = finalPathStr.lastIndexOf(u"_new", -1, Qt::CaseInsensitive);
