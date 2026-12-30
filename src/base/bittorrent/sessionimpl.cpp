@@ -6330,6 +6330,9 @@ void SessionImpl::handleAlert(lt::alert *alert)
         case lt::file_error_alert::alert_type:
             handleFileErrorAlert(static_cast<const lt::file_error_alert *>(alert));
             break;
+        case lt::torrent_error_alert::alert_type:
+            handleTorrentErrorAlert(static_cast<const lt::torrent_error_alert *>(alert));
+            break;
         case lt::torrent_finished_alert::alert_type:
             handleTorrentFinishedAlert(static_cast<const lt::torrent_finished_alert *>(alert));
             break;
@@ -6585,6 +6588,29 @@ void SessionImpl::handleFileErrorAlert(const lt::file_error_alert *alert)
     }
 
     m_recentErroredTorrentsTimer->start();
+}
+
+void SessionImpl::handleTorrentErrorAlert(const lt::torrent_error_alert *alert)
+{
+    // libtorrent can post this alert without an actual error
+    if (!alert->error)
+        return;
+
+    const TorrentImpl *torrent = getTorrent(alert->handle);
+    if (!torrent)
+        return;
+
+    // File errors are already logged by `handleFileErrorAlert()`
+    if (m_recentErroredTorrents.contains(torrent->id()))
+        return;
+
+    LogMsg(tr("Torrent errored. Torrent: \"%1\". Error: \"%2\"")
+#if LIBTORRENT_VERSION_NUM >= 20100
+            .arg(torrent->name(), QString::fromStdString(alert->error.message()))
+#else
+            .arg(torrent->name(), Utils::String::fromLocal8Bit(alert->error.message()))
+#endif
+        , Log::WARNING);
 }
 
 void SessionImpl::handlePortmapWarningAlert(const lt::portmap_error_alert *alert)
