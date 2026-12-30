@@ -1,6 +1,6 @@
-name: CI - Ubuntu
+name: Temporary - torrent error log
 
-on: [pull_request, push]
+on: [push]
 
 permissions: {}
 
@@ -14,7 +14,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: write
-      security-events: write
 
     strategy:
       fail-fast: false
@@ -38,7 +37,7 @@ jobs:
             boost_patch_version: "0"
             boost_sha256: "5347464af5b14ac54bb945dc68f1dd7c56f0dad7262816b956138fc53bcc0131"
             libt_build_flags: ""
-        qbt_gui: ["GUI=ON", "GUI=OFF"]
+        qbt_gui: ["GUI=OFF"]
         qt_version: ["6.10.3"]
 
     env:
@@ -51,6 +50,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 3
 
       - name: Install dependencies
         run: |
@@ -121,109 +121,43 @@ jobs:
           cmake --build build
           sudo cmake --install build
 
-      # to avoid scanning 3rdparty codebases, initialize it just before building qbt
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        if: startsWith(matrix.libtorrent.version, '2.0') && (matrix.qbt_gui == 'GUI=ON')
-        with:
-          config-file: ./.github/workflows/helper/codeql/cpp.yaml
-          languages: cpp
-
-      - name: Build qBittorrent
+      - name: Build before, after and nocheck
         run: |
+          files="src/base/bittorrent/sessionimpl.cpp src/base/bittorrent/sessionimpl.h"
+          mkdir bin
+          # HEAD: this test, HEAD~1: the fix, HEAD~2: master
+          git checkout HEAD~2 -- $files
+          if grep -q torrent_error_alert $files; then exit 1; fi
           CFLAGS="$CFLAGS ${{ env.harden_flags }}" \
           CXXFLAGS="$CXXFLAGS ${{ env.harden_flags }} -DQT_FORCE_ASSERTS -Werror" \
-          LDFLAGS="$LDFLAGS -gz" \
           cmake \
             -B build \
             -G "Ninja" \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DBOOST_ROOT="${{ env.boost_path }}/lib/cmake" \
-            -DCMAKE_INSTALL_PREFIX="/usr" \
-            -DTESTING=ON \
-            -DVERBOSE_CONFIGURE=ON \
             -D${{ matrix.qbt_gui }}
-          cmake --build build --target qbt_update_translations
           cmake --build build
-          cmake --build build --target check
-          if [ "${{ matrix.qbt_gui }}" = "GUI=ON" ]; then
-            QT_QPA_PLATFORM=offscreen build/qbittorrent -v
-          else
-            build/qbittorrent-nox -v
-          fi
-          DESTDIR="qbittorrent" cmake --install build
+          cp build/qbittorrent-nox bin/before
 
-      - name: Run CodeQL analysis
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        if: startsWith(matrix.libtorrent.version, '2.0') && (matrix.qbt_gui == 'GUI=ON')
-        with:
-          category: ${{ github.base_ref || github.ref_name }}
-          output: sarif-results
-          upload: failure-only
+          git checkout HEAD -- $files
+          grep -q torrent_error_alert $files
+          touch $files
+          cmake --build build
+          cp build/qbittorrent-nox bin/after
 
-      # Filter out results from 3rdparty codebases
-      - name: Filter CodeQL results
-        uses: advanced-security/filter-sarif@2da736ff05ef065cb2894ac6892e47b5eac2c3c0 # v1.1
-        if: startsWith(matrix.libtorrent.version, '2.0') && (matrix.qbt_gui == 'GUI=ON')
-        with:
-          patterns: |
-            -src/base/3rdparty/**
-          input: sarif-results/cpp.sarif
-          output: sarif-results/cpp.sarif
+          sed -i '/File errors are already logged by/,/return;/d' src/base/bittorrent/sessionimpl.cpp
+          git diff --exit-code -- $files && exit 1
+          cmake --build build
+          cp build/qbittorrent-nox bin/nocheck
 
-      - name: Upload CodeQL SARIF
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        if: startsWith(matrix.libtorrent.version, '2.0') && (matrix.qbt_gui == 'GUI=ON')
-        with:
-          sarif_file: sarif-results/cpp.sarif
-
-      - name: Prepare build artifacts
+      - name: Test
         run: |
-          mkdir upload
-          mkdir upload/cmake
-          cp build/compile_commands.json upload/cmake
-          mkdir upload/cmake/libtorrent
-          cp ${{ env.libtorrent_path }}/build/compile_commands.json upload/cmake/libtorrent
-
-      - name: Install AppImage
-        run: |
-          curl \
-            -L \
-            -Z \
-            -O https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage \
-            -O https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage \
-            -O https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage
-          chmod +x \
-            linuxdeploy-x86_64.AppImage \
-            linuxdeploy-plugin-qt-x86_64.AppImage \
-            linuxdeploy-plugin-appimage-x86_64.AppImage
-
-      - name: Prepare files for AppImage
-        if: matrix.qbt_gui == 'GUI=OFF'
-        run: |
-          mkdir -p qbittorrent/usr/share/applications
-          cp .github/workflows/helper/appimage/org.qbittorrent.qBittorrent.desktop qbittorrent/usr/share/applications/org.qbittorrent.qBittorrent.desktop
-          mkdir -p qbittorrent/usr/share/icons/hicolor/scalable/apps
-          cp dist/unix/menuicons/scalable/apps/qbittorrent.svg qbittorrent/usr/share/icons/hicolor/scalable/apps/qbittorrent.svg
-
-      - name: Package AppImage
-        run: |
-          rm -f \
-            "$QT_PLUGIN_PATH/imageformats/libqtiff.so" \
-            "$QT_PLUGIN_PATH/sqldrivers/libqsqlmimer.so" \
-            "$QT_PLUGIN_PATH/sqldrivers/libqsqlmysql.so" \
-            "$QT_PLUGIN_PATH/sqldrivers/libqsqloci.so"
-          ./linuxdeploy-x86_64.AppImage --appdir qbittorrent --plugin qt
-          mkdir -p qbittorrent/apprun-hooks
-          rm -f qbittorrent/apprun-hooks/*
-          cp .github/workflows/helper/appimage/export_vars.sh qbittorrent/apprun-hooks/export_vars.sh
-          NO_APPSTREAM=1 \
-            OUTPUT=upload/qbittorrent-CI_Ubuntu_x86_64.AppImage \
-            ./linuxdeploy-x86_64.AppImage --appdir qbittorrent --output appimage
-
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: qBittorrent-CI_Ubuntu-x64_${{ matrix.qbt_gui }}_libtorrent-${{ matrix.libtorrent.version }}_Qt-${{ matrix.qt_version }}
-          path: upload
+          pids=""
+          for mode in before after nocheck; do
+            python3 ci/check_torrent_errors.py "$PWD/bin/$mode" "$mode" "${{ matrix.libtorrent.version }}" > "$mode.log" 2>&1 &
+            pids="$pids $!"
+          done
+          status=0
+          for pid in $pids; do wait "$pid" || status=1; done
+          tail -n +1 before.log after.log nocheck.log
+          exit "$status"
