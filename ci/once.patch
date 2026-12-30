@@ -1,0 +1,34 @@
+diff --git a/src/base/bittorrent/sessionimpl.cpp b/src/base/bittorrent/sessionimpl.cpp
+index 5e595c076..cf42688cc 100644
+--- a/src/base/bittorrent/sessionimpl.cpp
++++ b/src/base/bittorrent/sessionimpl.cpp
+@@ -6600,17 +6600,21 @@ void SessionImpl::handleTorrentErrorAlert(const lt::torrent_error_alert *alert)
+     if (!torrent)
+         return;
+ 
+-    // File errors are already logged by `handleFileErrorAlert()`
+-    if (m_recentErroredTorrents.contains(torrent->id()))
+-        return;
+-
+-    LogMsg(tr("Torrent errored. Torrent: \"%1\". Error: \"%2\"")
++    // Skip errors which are already logged, including by `handleFileErrorAlert()`
++    const TorrentID id = torrent->id();
++    if (!m_recentErroredTorrents.contains(id))
++    {
++        m_recentErroredTorrents.insert(id);
++        LogMsg(tr("Torrent errored. Torrent: \"%1\". Error: \"%2\"")
+ #if LIBTORRENT_VERSION_NUM >= 20100
+-            .arg(torrent->name(), QString::fromStdString(alert->error.message()))
++                .arg(torrent->name(), QString::fromStdString(alert->error.message()))
+ #else
+-            .arg(torrent->name(), Utils::String::fromLocal8Bit(alert->error.message()))
++                .arg(torrent->name(), Utils::String::fromLocal8Bit(alert->error.message()))
+ #endif
+-        , Log::WARNING);
++            , Log::WARNING);
++    }
++
++    m_recentErroredTorrentsTimer->start();
+ }
+ 
+ void SessionImpl::handlePortmapWarningAlert(const lt::portmap_error_alert *alert)

@@ -50,7 +50,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 4
 
       - name: Install dependencies
         run: |
@@ -121,12 +121,12 @@ jobs:
           cmake --build build
           sudo cmake --install build
 
-      - name: Build before, after and nocheck
+      - name: Build before, after, nocheck and once
         run: |
           files="src/base/bittorrent/sessionimpl.cpp src/base/bittorrent/sessionimpl.h"
           mkdir bin
-          # HEAD: this test, HEAD~1: the fix, HEAD~2: master
-          git checkout HEAD~2 -- $files
+          # HEAD~1 and HEAD: this test, HEAD~2: the fix, HEAD~3: master
+          git checkout HEAD~3 -- $files
           if grep -q torrent_error_alert $files; then exit 1; fi
           CFLAGS="$CFLAGS ${{ env.harden_flags }}" \
           CXXFLAGS="$CXXFLAGS ${{ env.harden_flags }} -DQT_FORCE_ASSERTS -Werror" \
@@ -150,14 +150,19 @@ jobs:
           cmake --build build
           cp build/qbittorrent-nox bin/nocheck
 
+          git checkout HEAD -- $files
+          git apply ci/once.patch
+          cmake --build build
+          cp build/qbittorrent-nox bin/once
+
       - name: Test
         run: |
           pids=""
-          for mode in before after nocheck; do
+          for mode in before after nocheck once; do
             python3 ci/check_torrent_errors.py "$PWD/bin/$mode" "$mode" "${{ matrix.libtorrent.version }}" > "$mode.log" 2>&1 &
             pids="$pids $!"
           done
           status=0
           for pid in $pids; do wait "$pid" || status=1; done
-          tail -n +1 before.log after.log nocheck.log
+          tail -n +1 before.log after.log nocheck.log once.log
           exit "$status"

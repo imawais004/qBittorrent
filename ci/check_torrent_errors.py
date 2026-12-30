@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Usage: check_torrent_errors.py QBITTORRENT_NOX before|after|nocheck LIBTORRENT_VERSION"""
+"""Usage: check_torrent_errors.py QBITTORRENT_NOX before|after|nocheck|once LIBTORRENT_VERSION"""
 
 import hashlib
 import json
@@ -150,12 +150,12 @@ def main():
     binary, mode, version = sys.argv[1:]
     has_v2 = not version.startswith("1.")
     fixed = (mode != "before")
-    # name: (expected "Torrent errored" lines, expected "File error alert" lines); None: only report
-    expected = {"valid.bin": (0, 0), "file.bin": (1 if mode == "nocheck" else 0, 1)
+    # name: (expected "Torrent errored" lines, expected "File error alert" lines); None: at least one
+    expected = {"valid.bin": (0, 0), "file.bin": (None if mode == "nocheck" else 0, 1)
                 , "ssl.bin": (1, 0), "metadata.bin": (int(fixed), 0)}
     if has_v2:
         expected["hybrid.bin"] = (int(fixed), 0)
-        expected["many.bin"] = (None if fixed else 0, 0)
+        expected["many.bin"] = (1 if mode == "once" else None if fixed else 0, 0)
 
     root = pathlib.Path(tempfile.mkdtemp())
     data = root / "data"
@@ -180,7 +180,11 @@ def main():
         wait_for("WebAPI", lambda: client.get("app/version"))
 
         client.add(make_torrent(data, "valid.bin", 16), data)
-        client.add(make_torrent(data, "file.bin", 16), data)
+        file_torrent = make_torrent(data, "file.bin", 16)
+        # before adding, otherwise libtorrent 1.2 can check the file from its cache
+        (data / "file.bin").chmod(0)
+        assert not os.access(data / "file.bin", os.R_OK), "must not run as root"
+        client.add(file_torrent, data)
         client.add(make_torrent(data, "ssl.bin", 16, ssl_cert="not a certificate"), data)
         magnet_hash = hashlib.sha1(bad_metadata).hexdigest()
         client.post("torrents/add", urls=f"magnet:?xt=urn:btih:{magnet_hash}&dn=metadata.bin", savepath=str(data))
@@ -197,11 +201,6 @@ def main():
             return t and t["state"] == "error"
 
         wait_for("valid.bin complete", lambda: is_complete("valid.bin"))
-        wait_for("file.bin complete", lambda: is_complete("file.bin"))
-
-        (data / "file.bin").chmod(0)
-        assert not os.access(data / "file.bin", os.R_OK), "must not run as root"
-        client.post("torrents/recheck", hashes=client.torrent("file.bin")["hash"])
 
         wait_for("metadata.bin known", lambda: client.torrent("metadata.bin"))
         client.post("torrents/addPeers", hashes=magnet_hash, peers=f"127.0.0.1:{server.getsockname()[1]}")
@@ -226,9 +225,7 @@ def main():
     for name, wanted in expected.items():
         got = tuple(sum(line.startswith(prefix) and f'Torrent: "{name}"' in line for line in lines)
                     for prefix in ("Torrent errored.", "File error alert."))
-        good = all(w is None or w == g for w, g in zip(wanted, got))
-        if name == "many.bin" and fixed:
-            good = good and got[0] >= 1
+        good = all((g >= 1) if w is None else (w == g) for w, g in zip(wanted, got))
         ok = ok and good
         print(f"RESULT {version} {mode} {name}: torrent={got[0]} file={got[1]} expected={wanted} {'OK' if good else 'FAIL'}")
     sys.exit(not ok)
